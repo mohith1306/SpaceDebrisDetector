@@ -4,3 +4,4 @@ ultralytics==8.4.197
 matplotlib
 PyYAML
 Pillow
+tqdm==4.67.1

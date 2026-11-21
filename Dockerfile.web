@@ -7,5 +7,6 @@ COPY web /app/web
 COPY space_debris /app/space_debris
 COPY preprocessing /app/preprocessing
 COPY configs /app/configs
+RUN python -c "from space_debris.data.preprocess import preprocess_image; from preprocessing.physics_pipeline import preprocess_image_3ch; from web.app import app"
 ENV PYTHONUNBUFFERED=1
 CMD ["sh", "-c", "uvicorn web.app:app --host 0.0.0.0 --port ${PORT:-10000} --workers 1"]

@@ -1,5 +1,7 @@
 import base64
 import io
+import logging
+import uuid
 import threading
 from dataclasses import fields
 from pathlib import Path
@@ -72,4 +74,11 @@ async def compare(request: Request, confidence: float = 0.25):
     async for chunk in request.stream():
         payload.extend(chunk)
         if len(payload)>10*1024*1024: raise HTTPException(413,'Image must be smaller than 10 MB.')
-    return await run_in_threadpool(infer,bytes(payload),confidence)
+    try:
+        return await run_in_threadpool(infer,bytes(payload),confidence)
+    except HTTPException:
+        raise
+    except Exception:
+        incident = uuid.uuid4().hex[:10]
+        logging.getLogger('uvicorn.error').exception('Comparison failed [%s]', incident)
+        raise HTTPException(500, f'Image comparison failed. Please retry. Reference: {incident}')
