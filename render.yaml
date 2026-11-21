@@ -1,0 +1,7 @@
+services:
+  - type: web
+    name: orbital-lens
+    runtime: docker
+    dockerfilePath: ./Dockerfile.web
+    healthCheckPath: /health
+    autoDeploy: false

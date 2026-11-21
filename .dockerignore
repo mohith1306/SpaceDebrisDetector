@@ -1,0 +1,11 @@
+.git
+**/__pycache__
+**/_data
+results
+runs
+processed_dataset
+baseline_dataset
+train
+*.tar*
+**/*api-key*
+**/.env
