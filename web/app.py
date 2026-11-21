@@ -1,4 +1,5 @@
 import base64
+import gc
 import io
 import logging
 import uuid
@@ -16,7 +17,6 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 ROOT = Path(__file__).resolve().parent
 app = FastAPI(title='Orbital Lens')
 LOCK = threading.Lock()
-MODELS = {}
 KEYS = ['yolov8_baseline', 'yolov8_physics', 'yolo11_baseline', 'yolo11_physics']
 Image.MAX_IMAGE_PIXELS = 16_000_000
 
@@ -43,6 +43,8 @@ def infer(payload, confidence):
         from preprocessing.physics_pipeline import preprocess_image_3ch, PhysicsPipelineConfig
         from preprocessing.experiment_config import load_physics_config
         from ultralytics import YOLO
+        import torch
+        torch.set_num_threads(2)
         rgb = np.array(image)
         settings = load_physics_config()['preprocessing']
         cfg = PhysicsPipelineConfig(**{f.name:settings[f.name] for f in fields(PhysicsPipelineConfig) if f.name in settings})
@@ -52,8 +54,8 @@ def infer(payload, confidence):
             weight=ROOT/'weights'/f'{key}.pt'
             if not weight.is_file():
                 output.append({'key':key,'error':'Trained model is not installed yet.'}); continue
-            if key not in MODELS: MODELS[key]=YOLO(str(weight))
-            model=MODELS[key]
+            logging.getLogger('uvicorn.error').info('Starting inference: %s', key)
+            model=YOLO(str(weight))
             debris=[i for i,n in model.names.items() if n.lower()=='debris']
             if not debris: raise RuntimeError('Checkpoint has no debris class')
             result=model.predict(cv2.cvtColor(features[key.split('_')[1]],cv2.COLOR_RGB2BGR),
@@ -63,6 +65,8 @@ def infer(payload, confidence):
             ok,encoded=cv2.imencode('.jpg',rendered)
             if not ok: raise RuntimeError('Image encoding failed')
             output.append({'key':key,'count':len(result.boxes),'image':'data:image/jpeg;base64,'+base64.b64encode(encoded).decode()})
+            del result, model, rendered, encoded
+            gc.collect()
         return {'results':output}
     finally:
         LOCK.release()
