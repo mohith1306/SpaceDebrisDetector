@@ -44,6 +44,37 @@ Final image: `cv2.merge([ch1, ch2, ch3])` → `uint8 (H, W, 3)`.
 Saved as JPEG **quality 95, 4:4:4 subsampling** (PNG lossless) so the
 independent channel content is never averaged away by chroma subsampling.
 
+### Why these specific numbers?
+
+Every parameter lives in `configs/physics_config.yaml → preprocessing`
+(mirrored by the `PhysicsPipelineConfig` dataclass) and falls into one of
+two groups:
+
+* **Held fixed for the controlled comparison** — CLAHE `clipLimit` and tile
+  grid are byte-identical to the baseline, and so are the training/evaluation
+  settings. They are not tuned for this experiment; they are *controlled*,
+  so any measured difference comes from the channel structure alone.
+* **Chosen for this pipeline** — percentile range, blur scales and residual
+  shift, each with a physical/statistical rationale below. These are
+  documented starting points to be ablated (`PREPROCESSING_AND_TRACKING.md`
+  §11), **not** claimed optima.
+
+| Parameter | Value | Why this number |
+|---|---|---|
+| `percentiles` | `(1.0, 99.0)` | Discard the extreme 1% at each tail *before* stretching. With plain min-max, one hot pixel at DN 250 while the sky sits at DN 10 forces everything else into the bottom ~4% of the histogram; with 1–99 clipping, sky and debris occupy most of the 0–255 range and outliers saturate harmlessly at 255. Symmetric tails keep the stretch unbiased, and 1/99 is the conventional astronomical percentile-stretch range. |
+| `denoise_kernel` / `denoise_sigma` | `(3, 3)` / `0.0` | The smallest useful filter: it spreads a single-pixel impulse (hot pixel, cosmic ray) over 3×3 and cuts its peak, while extended targets survive nearly intact — 5×5 and larger begin to erase exactly the small, faint objects this project targets. `0.0` lets OpenCV derive σ from the kernel size (σ = 0.8 for 3×3), removing a free parameter. |
+| `clahe_clip_limit` | `1.5` | **Identical to the baseline (held fixed).** CLAHE amplifies local contrast *and* noise; the clip limit caps how far any tile's histogram can be steepened so a flat, noise-only tile cannot blow its noise up to full scale. 1.5 is mild by design (OpenCV's default is 2.0) — appropriate for low-SNR sky frames, and unchanged so contrast enhancement itself is not a confound. |
+| `clahe_tile_grid` | `(8, 8)` | **Identical to the baseline (held fixed).** Each tile must be large enough for a stable local histogram — at 640² an 8×8 grid gives 80×80 = 6,400 px per tile — yet small enough to follow illumination gradients across the frame. That is 64 independently equalized regions; reusing the baseline grid means only the channel *structure* changes. |
+| `background_sigma` | `25.0` | The scale decision of Ch3. A Gaussian at σ=25 has an effective footprint of ~3σ ≈ 75 px (the blur kernel spans ≈6σ ≈ 150 px), so any compact target is smeared to near-zero in the background estimate — absent from the blur, therefore fully preserved in the residual — while sky gradients, light-pollution glow and vignetting (structure at scales of hundreds of px) survive the blur and get subtracted away. Design rule: σ must sit well above the largest expected target size. Too small (σ≈5) and targets leak into the background and subtract themselves away (self-subtraction); too large and only the very widest gradients are removed. 25 is the documented starting point for the ablation, not a proven optimum. |
+| `residual_shift` | `128` | residual = image − background is *signed* (positive where the object outshines the sky, negative where it does not), but uint8 cannot store negatives. Shifting by 128 — the exact midpoint of 0–255 — maps zero-residual to mid-grey with symmetric ±127 headroom; without it every negative residual would clip to 0 and half the signal would be lost. |
+| `residual_blur_kernel` | `(3, 3)` | Subtraction combines the noise of two images (source + blurred background), so a final 3×3 Gaussian removes the resulting single-pixel sparkle. Same kernel as the denoise step: the smallest filter that suppresses isolated pixels without smearing targets. |
+| `jpeg_quality` / `jpeg_subsampling` | `95` / `0` (4:4:4) | Default JPEG stores chroma at half resolution (4:2:0), averaging every 2×2 block across channels — for this experiment that literally mixes Ch1/Ch2/Ch3, the independence under test. `subsampling=0` keeps all three channels at full resolution; quality 95 keeps compression error low enough for the verification thresholds to hold. PNG would be bit-exact but 2–3× larger across ~66k images (limitation 4). |
+
+**Everything else is inherited, not chosen:** seed `42` follows the repo-wide
+split convention; the 80/20 split itself is a recorded experiment decision
+(limitation 1); training (30 epochs, imgsz 640, batch 16) and evaluation
+(conf 0.25, IoU 0.5) are the baseline's numbers, reused unchanged.
+
 ---
 
 ## 2. Controlled-experiment guarantees
