@@ -28,7 +28,7 @@ def index():
 def health():
     return {'status': 'ok', 'models': {k:(ROOT/'weights'/f'{k}.pt').is_file() for k in KEYS}}
 
-def infer(payload, confidence):
+def infer(payload, confidence, objects="debris"):
     if not LOCK.acquire(blocking=False):
         raise HTTPException(429, 'Another comparison is running. Please try again shortly.')
     try:
@@ -59,12 +59,15 @@ def infer(payload, confidence):
             debris=[i for i,n in model.names.items() if n.lower()=='debris']
             if not debris: raise RuntimeError('Checkpoint has no debris class')
             result=model.predict(cv2.cvtColor(features[key.split('_')[1]],cv2.COLOR_RGB2BGR),
-                imgsz=640,conf=confidence,classes=debris,device='cpu',verbose=False)[0]
+                imgsz=640,conf=confidence,device='cpu',verbose=False)[0]
+            detected = [{'class':model.names[int(b.cls.item())], 'confidence':round(float(b.conf.item()),4)} for b in result.boxes]
+            if objects == 'debris':
+                result = result[result.boxes.cls == debris[0]]
             result.orig_img=cv2.cvtColor(rgb,cv2.COLOR_RGB2BGR)
             rendered=result.plot()
             ok,encoded=cv2.imencode('.jpg',rendered)
             if not ok: raise RuntimeError('Image encoding failed')
-            output.append({'key':key,'count':len(result.boxes),'image':'data:image/jpeg;base64,'+base64.b64encode(encoded).decode()})
+            output.append({'key':key,'count':len(result.boxes),'predictions':detected,'threshold':confidence,'image':'data:image/jpeg;base64,'+base64.b64encode(encoded).decode()})
             del result, model, rendered, encoded
             gc.collect()
         return {'results':output}
@@ -72,14 +75,15 @@ def infer(payload, confidence):
         LOCK.release()
 
 @app.post('/api/compare')
-async def compare(request: Request, confidence: float = 0.25):
+async def compare(request: Request, confidence: float = 0.25, objects: str = "debris"):
     if not 0.05 <= confidence <= 0.95: raise HTTPException(400,'Confidence must be between 0.05 and 0.95.')
+    if objects not in {'debris','all'}: raise HTTPException(400,'Invalid object filter.')
     payload=bytearray()
     async for chunk in request.stream():
         payload.extend(chunk)
         if len(payload)>10*1024*1024: raise HTTPException(413,'Image must be smaller than 10 MB.')
     try:
-        return await run_in_threadpool(infer,bytes(payload),confidence)
+        return await run_in_threadpool(infer,bytes(payload),confidence,objects)
     except HTTPException:
         raise
     except Exception:
