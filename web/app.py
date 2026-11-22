@@ -13,6 +13,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.concurrency import run_in_threadpool
 from PIL import Image, ImageOps, UnidentifiedImageError
+from web.explanations import explain
 
 ROOT = Path(__file__).resolve().parent
 app = FastAPI(title='Orbital Lens')
@@ -67,7 +68,9 @@ def infer(payload, confidence, objects="debris"):
             rendered=result.plot()
             ok,encoded=cv2.imencode('.jpg',rendered)
             if not ok: raise RuntimeError('Image encoding failed')
-            output.append({'key':key,'count':len(result.boxes),'predictions':detected,'threshold':confidence,'image':'data:image/jpeg;base64,'+base64.b64encode(encoded).decode()})
+            output.append({'key':key,'count':len(result.boxes),'predictions':detected,'threshold':confidence,
+                           'explanation':explain(detected,confidence,objects),
+                           'image':'data:image/jpeg;base64,'+base64.b64encode(encoded).decode()})
             del result, model, rendered, encoded
             gc.collect()
         return {'results':output}
